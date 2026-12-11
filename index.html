@@ -1,0 +1,2217 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>스쿨 카트 그랑프리 3D - 실시간 멀티 & AI 레이싱</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            user-select: none;
+            background-color: #0f172a;
+        }
+        .font-game { font-family: 'Jua', sans-serif; }
+        
+        /* 카트라이더 스타일 버튼 */
+        .btn-kart {
+            background: linear-gradient(180deg, #ffde59 0%, #ff914d 100%);
+            border: 3px solid #fff;
+            box-shadow: 0 5px 0 #c2410c, 0 8px 15px rgba(0,0,0,0.35);
+            transition: all 0.12s ease;
+        }
+        .btn-kart:hover:not(:disabled) {
+            transform: translateY(-2px);
+            filter: brightness(1.05);
+        }
+        .btn-kart:active:not(:disabled) {
+            transform: translateY(3px);
+            box-shadow: 0 2px 0 #c2410c;
+        }
+        .btn-kart:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .btn-blue {
+            background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+            border: 3px solid #fff;
+            box-shadow: 0 4px 0 #0369a1, 0 6px 12px rgba(0,0,0,0.3);
+            transition: all 0.12s ease;
+        }
+        .btn-blue:hover:not(:disabled) { transform: translateY(-2px); }
+        .btn-blue:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #0369a1; }
+
+        .btn-purple {
+            background: linear-gradient(180deg, #c084fc 0%, #7e22ce 100%);
+            border: 3px solid #fff;
+            box-shadow: 0 4px 0 #581c87, 0 6px 12px rgba(0,0,0,0.3);
+            transition: all 0.12s ease;
+        }
+        .btn-purple:hover:not(:disabled) { transform: translateY(-2px); }
+
+        /* 커스텀 스크롤바 */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: rgba(255,255,255,0.1); border-radius: 10px; }
+        ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.4); border-radius: 10px; }
+
+        @keyframes pulseGlow {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.06); }
+        }
+        .item-box-active { animation: pulseGlow 0.9s infinite; }
+
+        #threeContainer canvas {
+            display: block;
+            width: 100% !important;
+            height: 100% !important;
+        }
+    </style>
+</head>
+<body class="w-screen h-[100dvh] overflow-hidden">
+
+    <!-- 1. 시작 및 설정 대기실 화면 -->
+    <div id="lobbyScreen" class="w-full h-full flex flex-col items-center justify-start sm:justify-center p-3 sm:p-5 pb-10 bg-gradient-to-br from-sky-500 via-blue-600 to-indigo-800 overflow-y-auto">
+        <div class="max-w-5xl w-full bg-white/95 backdrop-blur-md rounded-3xl shadow-2xl border-4 border-yellow-300 p-4 sm:p-6 my-2 sm:my-auto">
+            
+            <!-- 상단 타이틀 및 모드 선택 탭 -->
+            <div class="flex flex-col md:flex-row items-center justify-between gap-3 mb-4 pb-3 border-b-2 border-slate-100">
+                <div class="text-center md:text-left">
+                    <div class="inline-block bg-yellow-400 text-amber-950 font-game px-3 py-0.5 rounded-full text-xs sm:text-sm mb-1 shadow">
+                        🏎️ 3인칭 3D 학급 순위 결정 레이싱!
+                    </div>
+                    <h1 class="text-2xl sm:text-4xl font-game text-transparent bg-clip-text bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600">
+                        스쿨 카트 그랑프리 3D
+                    </h1>
+                </div>
+
+                <!-- 싱글 / 실시간 멀티플레이 전환 탭 (모바일에서도 한눈에 보이도록 전체 너비 대응) -->
+                <div class="w-full md:w-auto grid grid-cols-2 md:flex bg-slate-200 p-1.5 rounded-2xl border-2 border-slate-300 shadow-inner gap-1">
+                    <button type="button" id="tabSingle" onclick="switchMode('single')" class="px-3 sm:px-4 py-2.5 rounded-xl font-game text-xs sm:text-base transition bg-white text-blue-700 shadow text-center">
+                        🤖 혼자하기 (AI)
+                    </button>
+                    <button type="button" id="tabMulti" onclick="switchMode('multi')" class="px-3 sm:px-4 py-2.5 rounded-xl font-game text-xs sm:text-base transition text-slate-700 hover:text-slate-900 text-center">
+                        🌐 실시간 멀티플레이
+                    </button>
+                </div>
+            </div>
+
+            <!-- [A] 실시간 멀티플레이 방 패널 (멀티 탭 선택 시 표시) -->
+            <div id="multiLobbySection" class="hidden mb-4 bg-indigo-50 border-2 border-indigo-200 rounded-2xl p-4">
+                <!-- 방 입장 전 화면 -->
+                <div id="multiEntryView" class="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+                    <div class="bg-white p-3.5 rounded-xl border border-indigo-100 shadow-sm">
+                        <label class="block text-xs font-bold text-indigo-800 mb-1">1. 내 학생 이름 (카트 위에 표시)</label>
+                        <input type="text" id="myMultiNameInput" maxlength="10" placeholder="이름을 입력하세요" value="김민준"
+                            class="w-full px-3 py-2 border-2 border-indigo-200 rounded-xl font-bold text-slate-800 focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <div class="flex flex-col sm:flex-row gap-2.5">
+                        <button type="button" onclick="createOnlineRoom()" id="createRoomBtn" class="flex-1 btn-purple text-white font-game py-3 px-4 rounded-xl text-base shadow">
+                            🏠 새 방 만들기 (방장)
+                        </button>
+                        <div class="flex-1 flex gap-2 items-stretch">
+                            <input type="text" id="joinCodeInput" maxlength="6" placeholder="코드 6자리"
+                                class="flex-1 min-w-0 px-3 py-2.5 border-2 border-blue-300 rounded-xl font-game text-center uppercase text-base tracking-widest focus:outline-none focus:border-blue-600">
+                            <button type="button" onclick="joinOnlineRoom()" id="joinRoomBtn" class="btn-blue text-white font-game px-5 py-2.5 rounded-xl whitespace-nowrap shrink-0 cursor-pointer">
+                                입장
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <div id="multiStatusMsg" class="hidden mt-2 text-xs font-bold text-center px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-indigo-700"></div>
+
+                <!-- 방 입장 후 대기실 화면 -->
+                <div id="multiRoomActiveView" class="hidden">
+                    <div class="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-xl border-2 border-indigo-300 mb-3">
+                        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+                            <span class="bg-indigo-600 text-white font-game px-3 py-1 rounded-lg text-sm">입장 코드</span>
+                            <span id="displayRoomCode" class="font-game text-2xl sm:text-3xl text-indigo-700 tracking-widest">------</span>
+                            <button onclick="copyRoomCode()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-2.5 py-1.5 rounded-lg border">
+                                📋 코드 복사
+                            </button>
+                            <button onclick="copyInviteLink()" class="bg-indigo-100 hover:bg-indigo-200 text-indigo-800 font-bold text-xs px-2.5 py-1.5 rounded-lg border border-indigo-300">
+                                🔗 초대 링크 복사
+                            </button>
+                        </div>
+                        <div class="flex items-center gap-3">
+                            <label class="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-700 cursor-pointer">
+                                <input type="checkbox" id="fillBotsCheckbox" checked class="w-4 h-4 accent-indigo-600">
+                                빈자리에 AI 학생 채우기 (총 <span id="targetTotalLabel">12</span>명)
+                            </label>
+                            <button onclick="leaveOnlineRoom()" class="text-xs bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold px-3 py-1.5 rounded-lg">
+                                나가기
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="mb-2 flex justify-between items-center">
+                        <span class="text-xs font-bold text-indigo-900">접속 중인 친구들 (<span id="connectedPlayerCount">1</span> / 30명)</span>
+                        <span id="hostStatusBadge" class="text-xs font-bold text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full">방장 권한</span>
+                    </div>
+                    <div id="connectedPlayersList" class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 max-h-32 overflow-y-auto p-1"></div>
+                </div>
+            </div>
+
+            <!-- [B] 공통 맵 & 바퀴 수 설정 -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <!-- 왼쪽: 트랙 & 바퀴 & 인원 설정 -->
+                <div class="lg:col-span-5 flex flex-col gap-3 bg-slate-50 p-4 rounded-2xl border-2 border-slate-200">
+                    <!-- 맵 선택 -->
+                    <div>
+                        <label class="block text-sm font-bold text-slate-700 mb-1.5">🗺️ 레이싱 맵 선택 (S자 커브 & 장애물)</label>
+                        <div class="grid grid-cols-3 gap-2" id="mapSelector">
+                            <button type="button" onclick="selectMap(0)" class="map-btn active border-2 border-blue-500 bg-blue-50 rounded-xl p-2 text-center transition">
+                                <div class="text-xl">🏫</div>
+                                <div class="font-bold text-xs text-slate-800">운동장 서킷</div>
+                            </button>
+                            <button type="button" onclick="selectMap(1)" class="map-btn border-2 border-slate-200 bg-white rounded-xl p-2 text-center transition">
+                                <div class="text-xl">🏖️</div>
+                                <div class="font-bold text-xs text-slate-800">해변의 질주</div>
+                            </button>
+                            <button type="button" onclick="selectMap(2)" class="map-btn border-2 border-slate-200 bg-white rounded-xl p-2 text-center transition">
+                                <div class="text-xl">🌃</div>
+                                <div class="font-bold text-xs text-slate-800">밤하늘 도로</div>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 바퀴 수 선택 -->
+                    <div>
+                        <label class="block text-sm font-bold text-slate-700 mb-1.5">🏁 바퀴 수 (1~3바퀴)</label>
+                        <div class="grid grid-cols-3 gap-2" id="lapSelector">
+                            <button type="button" onclick="selectLaps(1)" class="lap-btn border-2 border-slate-200 bg-white rounded-xl py-1.5 font-game text-base text-slate-700">1 바퀴</button>
+                            <button type="button" onclick="selectLaps(2)" class="lap-btn active border-2 border-emerald-500 bg-emerald-50 rounded-xl py-1.5 font-game text-base text-emerald-700">2 바퀴</button>
+                            <button type="button" onclick="selectLaps(3)" class="lap-btn border-2 border-slate-200 bg-white rounded-xl py-1.5 font-game text-base text-slate-700">3 바퀴</button>
+                        </div>
+                    </div>
+
+                    <!-- 총 참가 학생 수 조절 -->
+                    <div>
+                        <div class="flex justify-between items-center mb-1">
+                            <label class="text-sm font-bold text-slate-700">👥 총 주행 카트 수 (최대 30명)</label>
+                            <span id="studentCountBadge" class="bg-blue-600 text-white font-game px-2.5 py-0.5 rounded-full text-sm">12명</span>
+                        </div>
+                        <input type="range" id="studentCountRange" min="2" max="30" value="12" class="w-full accent-blue-600 cursor-pointer">
+                        <div class="flex justify-between text-xs text-slate-500 mt-1 gap-1">
+                            <button type="button" onclick="setStudentCount(6)" class="flex-1 bg-slate-200 hover:bg-slate-300 py-1 rounded font-bold">6명</button>
+                            <button type="button" onclick="setStudentCount(12)" class="flex-1 bg-slate-200 hover:bg-slate-300 py-1 rounded font-bold">12명</button>
+                            <button type="button" onclick="setStudentCount(20)" class="flex-1 bg-slate-200 hover:bg-slate-300 py-1 rounded font-bold">20명</button>
+                            <button type="button" onclick="setStudentCount(30)" class="flex-1 bg-slate-200 hover:bg-slate-300 py-1 rounded font-bold">30명</button>
+                        </div>
+                    </div>
+
+                    <!-- 조작법 & 아이템 안내 -->
+                    <div class="bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-xs text-amber-950 space-y-1">
+                        <div class="font-bold text-amber-800">🎮 조작 & 카트 아이템</div>
+                        <div>• <b>방향키 (↑↓←→)</b>: 가속 / 감속 / 좌우 핸들</div>
+                        <div>• <b>Z 키</b>: 아이템 사용 (🚀부스터 · 🫧물풍선 · 🍌바나나 · 💧물웅덩이 · 🛸<b>1등 감속 우주선</b>)</div>
+                    </div>
+                </div>
+
+                <!-- 오른쪽: 싱글 모드 학생 명단 편집기 -->
+                <div id="singleRosterPanel" class="lg:col-span-7 flex flex-col bg-slate-50 p-4 rounded-2xl border-2 border-slate-200">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-2">
+                        <span class="text-sm font-bold text-slate-700">✏️ 학생 이름 설정 (1번 카트가 내 카트!)</span>
+                        <button type="button" onclick="fillSampleNames()" class="text-xs bg-indigo-100 hover:bg-indigo-200 text-indigo-700 font-bold px-3 py-1.5 rounded-lg transition">
+                            🎲 랜덤 이름 채우기
+                        </button>
+                    </div>
+                    <div id="studentInputsGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-2 overflow-y-auto max-h-60 pr-1"></div>
+                </div>
+
+                <!-- 멀티 모드 안내 카드 -->
+                <div id="multiGuidePanel" class="hidden col-span-1 lg:col-span-7 flex-col justify-center bg-gradient-to-br from-indigo-50 to-purple-50 p-4 sm:p-5 rounded-2xl border-2 border-indigo-200">
+                    <h3 class="font-game text-lg sm:text-xl text-indigo-800 mb-2">🌐 실시간 멀티플레이 안내</h3>
+                    <ul class="space-y-2 text-xs sm:text-sm text-slate-700">
+                        <li class="flex items-start gap-2"><span class="text-base sm:text-lg">1️⃣</span> <span>선생님이나 방장이 <b>[새 방 만들기]</b>를 누르면 6자리 입장 코드가 생성됩니다.</span></li>
+                        <li class="flex items-start gap-2"><span class="text-base sm:text-lg">2️⃣</span> <span>친구들은 각자의 기기에서 <b>[실시간 멀티플레이]</b> 탭을 누르고 입장 코드를 입력해 들어옵니다.</span></li>
+                        <li class="flex items-start gap-2"><span class="text-base sm:text-lg">3️⃣</span> <span>방장이 <b>[레이스 출발하기!]</b>를 누르면 모든 접속자의 카트가 동시에 출발하며, <b>물풍선과 1등 견제 우주선(🛸)</b> 공격이 실시간으로 적용됩니다!</span></li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- 하단 출발 버튼 -->
+            <div class="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                <button id="startRaceBtn" onclick="handleStartButtonClick()" class="btn-kart w-full sm:w-auto px-10 py-3.5 rounded-2xl font-game text-xl sm:text-2xl text-white tracking-wider">
+                    🏁 레이스 출발하기!
+                </button>
+                <button id="bgmSelectBtn" onclick="cycleBGM()" class="px-4 py-3 rounded-2xl bg-indigo-100 hover:bg-indigo-200 border-2 border-indigo-300 font-bold text-indigo-800 text-sm">
+                    🎵 BGM: 카트 그랑프리
+                </button>
+                <button id="bgmToggleBtnLobby" onclick="toggleAudio()" class="px-4 py-3 rounded-2xl bg-slate-200 hover:bg-slate-300 font-bold text-slate-700 text-sm">
+                    🔊 배경음악 ON
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 2. 3인칭 3D 인게임 레이싱 화면 -->
+    <div id="gameScreen" class="hidden fixed inset-0 w-full h-[100dvh] overflow-hidden">
+        <!-- Three.js 3D 캔버스 컨테이너 -->
+        <div id="threeContainer" class="w-full h-full"></div>
+
+        <!-- 상단 HUD -->
+        <div class="absolute top-2 left-2 right-2 flex flex-wrap justify-between items-start gap-1.5 pointer-events-none">
+            <!-- 내 현재 순위 & 바퀴 & 속도 -->
+            <div class="flex items-center gap-2 bg-slate-900/80 backdrop-blur-md text-white px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-2xl border-2 border-yellow-400 shadow-lg">
+                <div class="text-center pr-2 sm:pr-2.5 border-r border-slate-600">
+                    <div class="text-[9px] sm:text-[10px] text-yellow-300 font-bold">현재 순위</div>
+                    <div class="font-game text-lg sm:text-3xl text-yellow-400">
+                        <span id="hudRank">1</span><span class="text-xs sm:text-sm text-white">/<span id="hudTotal">12</span>위</span>
+                    </div>
+                </div>
+                <div class="text-center pr-2 sm:pr-2.5 border-r border-slate-600">
+                    <div class="text-[9px] sm:text-[10px] text-sky-300 font-bold">LAP</div>
+                    <div class="font-game text-base sm:text-2xl text-white">
+                        <span id="hudLap">1</span>/<span id="hudMaxLap">2</span>
+                    </div>
+                </div>
+                <div class="text-center">
+                    <div class="text-[9px] sm:text-[10px] text-emerald-300 font-bold">SPEED</div>
+                    <div class="font-game text-base sm:text-2xl text-emerald-400">
+                        <span id="hudSpeed">0</span> <span class="text-[10px] sm:text-xs">km/h</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 중앙 보유 아이템 슬롯 (Z키 사용 - 모바일에서 시야를 가리지 않도록 슬림화) -->
+            <div class="flex flex-col items-center">
+                <div id="itemSlotBox" class="w-12 h-12 sm:w-16 sm:h-16 bg-slate-900/80 backdrop-blur-md rounded-xl sm:rounded-2xl border-2 sm:border-3 border-sky-400 shadow-lg flex flex-col items-center justify-center relative">
+                    <span class="hidden sm:inline-block absolute -top-2 bg-sky-500 text-white text-[9px] font-black px-1.5 py-0.2 rounded-full shadow">ITEM [Z]</span>
+                    <div id="heldItemIcon" class="text-xl sm:text-3xl leading-none">❓</div>
+                    <div id="heldItemName" class="text-[9px] sm:text-[10px] text-sky-200 font-bold mt-0.5 leading-none">없음</div>
+                </div>
+            </div>
+
+            <!-- 우측 실시간 TOP 5 & 사운드/나가기 -->
+            <div class="flex flex-col items-end gap-1.5 pointer-events-auto">
+                <div class="flex gap-1">
+                    <button id="touchPadToggleBtn" onclick="toggleTouchPad()" class="bg-slate-900/80 hover:bg-slate-800 text-white px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-slate-600 text-[11px] sm:text-xs font-bold shadow">
+                        🎮 패드
+                    </button>
+                    <button id="bgmToggleBtnGame" onclick="toggleAudio()" class="bg-slate-900/80 hover:bg-slate-800 text-white px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-slate-600 text-[11px] sm:text-xs font-bold shadow">
+                        🔊 음악 ON
+                    </button>
+                    <button onclick="quitToLobby()" class="bg-rose-600/90 hover:bg-rose-700 text-white px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-rose-400 text-[11px] sm:text-xs font-bold shadow">
+                        🏠 대기실
+                    </button>
+                </div>
+                <div class="hidden sm:block bg-slate-900/75 backdrop-blur-md text-white p-2.5 rounded-2xl border border-slate-600 w-48 text-xs shadow-lg">
+                    <div class="font-bold text-yellow-300 mb-1 border-b border-slate-700 pb-1 flex justify-between">
+                        <span>🏆 실시간 선두권</span>
+                        <span id="hudModeTag" class="text-[10px] text-sky-300">AI</span>
+                    </div>
+                    <div id="liveLeaderboard" class="space-y-1"></div>
+                </div>
+                <!-- 우측 상단 미니맵 -->
+                <div class="bg-slate-900/80 backdrop-blur-md p-1 rounded-xl sm:rounded-2xl border border-slate-500 shadow-lg pointer-events-none">
+                    <canvas id="minimapCanvas" width="84" height="84" class="sm:w-[112px] sm:h-[112px] rounded-lg sm:rounded-xl"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- 단일 깔끔한 이벤트 알림 (중복 없이 1개만 2.5초 표시) -->
+        <div id="eventToastContainer" class="absolute top-16 sm:top-24 left-1/2 -translate-x-1/2 pointer-events-none z-20"></div>
+
+        <!-- 1등 완주 후 10초 유예 카운트다운 배너 -->
+        <div id="finishGraceBanner" class="hidden absolute top-28 sm:top-36 left-1/2 -translate-x-1/2 pointer-events-none z-20 bg-rose-600/95 text-white font-game px-4 py-1.5 rounded-2xl border-2 border-yellow-300 shadow-2xl text-center">
+            <div class="text-[11px] sm:text-sm text-yellow-200">🏆 1등 완주! 남은 참가자 주행 제한시간</div>
+            <div id="finishGraceTimerText" class="text-xl sm:text-3xl">10.0초</div>
+        </div>
+
+        <!-- 카운트다운 오버레이 -->
+        <div id="countdownOverlay" class="hidden absolute inset-0 flex items-center justify-center bg-black/35 pointer-events-none z-30">
+            <div id="countdownText" class="font-game text-7xl sm:text-9xl text-yellow-300 drop-shadow-[0_6px_0_rgba(180,83,9,1)]">
+                3
+            </div>
+        </div>
+
+        <!-- 모바일 & 태블릿 전용 터치 조작 UI (주행 시야를 가리지 않는 컴팩트 사이즈) -->
+        <div id="mobileTouchControls" class="lg:hidden">
+            <!-- 왼쪽 하단: 아이템 사용 버튼, 브레이크 버튼 (자동 가속 적용) -->
+            <div class="absolute bottom-3 left-3 flex flex-col gap-2 pointer-events-auto z-20 select-none">
+                <button id="btnTouchItem" onclick="usePlayerItem()"
+                    class="w-16 sm:w-20 h-10 sm:h-12 bg-gradient-to-b from-sky-400/90 to-blue-600/90 active:scale-95 text-white rounded-xl font-game text-xs sm:text-sm shadow-lg border border-white/80 flex items-center justify-center gap-1">
+                    <span>⚡ 아이템</span>
+                </button>
+                <button id="btnTouchBrake"
+                    class="w-16 sm:w-20 h-11 sm:h-14 bg-rose-500/80 active:bg-rose-400 active:scale-95 text-white rounded-xl font-game text-xs sm:text-sm shadow-lg border border-white/80 flex flex-col items-center justify-center leading-tight">
+                    <span class="text-sm sm:text-base">🛑</span>
+                    <span>브레이크</span>
+                </button>
+            </div>
+
+            <!-- 오른쪽 하단: 좌/우 핸들 버튼 -->
+            <div class="absolute bottom-3 right-3 flex gap-2 pointer-events-auto z-20 select-none">
+                <button id="btnTouchLeft"
+                    class="w-12 sm:w-15 h-12 sm:h-15 bg-white/75 active:bg-yellow-300 active:scale-95 text-slate-900 rounded-xl font-black text-lg sm:text-2xl shadow-lg border border-slate-300 flex items-center justify-center">
+                    ◀
+                </button>
+                <button id="btnTouchRight"
+                    class="w-12 sm:w-15 h-12 sm:h-15 bg-white/75 active:bg-yellow-300 active:scale-95 text-slate-900 rounded-xl font-black text-lg sm:text-2xl shadow-lg border border-slate-300 flex items-center justify-center">
+                    ▶
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 3. 최종 순위 및 시상대 모달 -->
+    <div id="resultModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/70 backdrop-blur-sm">
+        <div class="max-w-2xl w-full bg-white rounded-3xl border-4 border-yellow-400 shadow-2xl p-4 sm:p-6 flex flex-col max-h-[90vh]">
+            <div class="text-center mb-3">
+                <div class="inline-block bg-yellow-400 text-amber-950 font-game px-3 py-0.5 rounded-full text-xs sm:text-sm mb-1">
+                    🏆 GRAND PRIX FINAL RESULTS
+                </div>
+                <h2 class="text-2xl sm:text-3xl font-game text-slate-800">최종 그랑프리 순위 발표!</h2>
+            </div>
+
+            <!-- 1~3위 시상대 -->
+            <div id="podiumArea" class="grid grid-cols-3 gap-2 items-end mb-4 px-2 pt-2"></div>
+
+            <!-- 1등~마지막 등수 전체 순위표 -->
+            <div class="text-xs font-bold text-slate-500 mb-1.5 px-1">📋 전체 참가 학생 순위 기록</div>
+            <div id="fullRankingList" class="flex-1 overflow-y-auto space-y-1.5 pr-1 mb-4 max-h-60"></div>
+
+            <!-- 하단 버튼 -->
+            <div class="flex flex-wrap justify-center gap-2.5">
+                <button onclick="restartSameRace()" class="btn-kart flex-1 sm:flex-none px-6 py-3 rounded-2xl font-game text-lg text-white">
+                    🔄 같은 설정으로 다시하기
+                </button>
+                <button onclick="quitToLobby()" class="btn-blue flex-1 sm:flex-none px-6 py-3 rounded-2xl font-game text-lg text-white">
+                    🏠 대기실로 돌아가기
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase 실시간 멀티플레이 연동 및 게임 엔진 스크립트 -->
+    <script>
+        // ==========================================
+        // 1. 웹 오디오 합성 사운드 & BGM 엔진 (오리지널 3종)
+        // ==========================================
+        const BGM_TRACKS = [
+            {
+                name: '카트 그랑프리',
+                tempo: 156,
+                notes: [
+                    523.25, 659.25, 783.99, 1046.50, 783.99, 659.25, 587.33, 698.46,
+                    880.00, 1174.66, 880.00, 698.46, 659.25, 783.99, 987.77, 1174.66,
+                    1046.50, 0, 783.99, 0, 659.25, 783.99, 880.00, 987.77,
+                    1046.50, 987.77, 880.00, 783.99, 698.46, 659.25, 587.33, 493.88
+                ]
+            },
+            {
+                name: '8비트 레트로 질주',
+                tempo: 172,
+                notes: [
+                    // Part A: 경쾌한 오리지널 8비트 질주 테마
+                    659.25, 659.25, 783.99, 880.00, 783.99, 659.25, 587.33, 523.25,
+                    587.33, 659.25, 783.99, 659.25, 587.33, 0, 493.88, 0,
+                    659.25, 659.25, 783.99, 880.00, 987.77, 880.00, 783.99, 659.25,
+                    587.33, 698.46, 659.25, 587.33, 523.25, 0, 523.25, 0,
+                    // Part B: 하이라이트 상승 구간 (64비트 확장)
+                    880.00, 880.00, 1046.50, 987.77, 880.00, 783.99, 659.25, 783.99,
+                    880.00, 987.77, 1046.50, 1174.66, 1046.50, 0, 783.99, 0,
+                    698.46, 783.99, 880.00, 987.77, 1046.50, 880.00, 783.99, 659.25,
+                    587.33, 659.25, 783.99, 587.33, 523.25, 0, 1046.50, 0
+                ]
+            },
+            {
+                name: '일렉트로닉 스쿨',
+                tempo: 148,
+                notes: [
+                    440.00, 523.25, 659.25, 523.25, 440.00, 659.25, 783.99, 659.25,
+                    392.00, 493.88, 587.33, 493.88, 392.00, 587.33, 698.46, 587.33,
+                    349.23, 440.00, 523.25, 440.00, 349.23, 523.25, 659.25, 523.25,
+                    392.00, 493.88, 587.33, 698.46, 783.99, 880.00, 987.77, 1046.50
+                ]
+            }
+        ];
+
+        class ArcadeSoundEngine {
+            constructor() {
+                this.ctx = null;
+                this.enabled = true;
+                this.bgmIndex = 0;
+                this.bgmTimer = null;
+                this.step = 0;
+            }
+            init() {
+                if (!this.ctx) {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (AudioCtx) this.ctx = new AudioCtx();
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume().catch(() => {});
+                }
+            }
+            playTone(freq, duration = 0.14, type = 'triangle', volume = 0.09) {
+                if (!this.enabled || !freq) return;
+                try {
+                    this.init();
+                    if (!this.ctx) return;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = type;
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                    gain.gain.setValueAtTime(volume, this.ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start();
+                    osc.stop(this.ctx.currentTime + duration);
+                } catch (e) {}
+            }
+            playCountdown(isGo) {
+                this.playTone(isGo ? 880 : 440, isGo ? 0.35 : 0.18, 'square', 0.1);
+            }
+            playItemBox() {
+                this.playTone(587.33, 0.08, 'sine', 0.12);
+                setTimeout(() => this.playTone(880, 0.14, 'sine', 0.12), 70);
+            }
+            playBoost() {
+                this.playTone(330, 0.12, 'sawtooth', 0.1);
+                setTimeout(() => this.playTone(554.37, 0.18, 'sawtooth', 0.1), 80);
+                setTimeout(() => this.playTone(880, 0.25, 'sawtooth', 0.1), 160);
+            }
+            playUfo() {
+                this.playTone(987.77, 0.15, 'sine', 0.1);
+                setTimeout(() => this.playTone(659.25, 0.25, 'sine', 0.1), 120);
+            }
+            playHit() {
+                this.playTone(180, 0.22, 'sawtooth', 0.12);
+            }
+            playFinish() {
+                [523.25, 659.25, 783.99, 1046.50].forEach((f, idx) => {
+                    setTimeout(() => this.playTone(f, 0.22, 'triangle', 0.12), idx * 110);
+                });
+            }
+            startBGM() {
+                this.stopBGM();
+                if (!this.enabled) return;
+                this.init();
+                const track = BGM_TRACKS[this.bgmIndex];
+                const intervalMs = Math.round((60 / track.tempo) * 1000 * 0.5);
+                this.step = 0;
+                this.bgmTimer = setInterval(() => {
+                    if (!this.enabled) return;
+                    const curTrack = BGM_TRACKS[this.bgmIndex];
+                    const note = curTrack.notes[this.step % curTrack.notes.length];
+                    const wave = this.bgmIndex === 1 ? 'square' : (this.bgmIndex === 2 ? 'sawtooth' : 'triangle');
+                    if (note > 0) {
+                        this.playTone(note, (intervalMs / 1000) * 0.85, wave, 0.045);
+                    }
+                    this.step++;
+                }, intervalMs);
+            }
+            stopBGM() {
+                if (this.bgmTimer) {
+                    clearInterval(this.bgmTimer);
+                    this.bgmTimer = null;
+                }
+            }
+        }
+
+        const sound = new ArcadeSoundEngine();
+
+        window.cycleBGM = function() {
+            sound.bgmIndex = (sound.bgmIndex + 1) % BGM_TRACKS.length;
+            const btn = document.getElementById('bgmSelectBtn');
+            if (btn) btn.textContent = `🎵 BGM: ${BGM_TRACKS[sound.bgmIndex].name}`;
+            sound.playItemBox();
+            if (raceState.running && raceState.started && sound.enabled) {
+                sound.startBGM();
+            }
+        };
+
+        window.toggleAudio = function() {
+            sound.enabled = !sound.enabled;
+            const lobbyBtn = document.getElementById('bgmToggleBtnLobby');
+            const gameBtn = document.getElementById('bgmToggleBtnGame');
+            if (lobbyBtn) lobbyBtn.textContent = sound.enabled ? '🔊 배경음악 ON' : '🔇 배경음악 OFF';
+            if (gameBtn) gameBtn.textContent = sound.enabled ? '🔊 음악 ON' : '🔇 음악 OFF';
+            if (sound.enabled && raceState.running && raceState.started) {
+                sound.startBGM();
+            } else {
+                sound.stopBGM();
+            }
+        };
+
+        // ==========================================
+        // 2. 초고속 보안 WebSocket(MQTT WSS) 실시간 멀티플레이 엔진
+        // ==========================================
+        const MQTT_BROKERS = [
+            'wss://broker.emqx.io:8084/mqtt',
+            'wss://broker.hivemq.com:8884/mqtt'
+        ];
+        const TOPIC_PREFIX = 'skgp3d/v6/room/';
+        let currentUserId = 'player_' + Math.random().toString(36).slice(2, 9);
+
+        let gameMode = 'single'; // 'single' | 'multi'
+        let selectedMapIndex = 0;
+        let selectedLaps = 2;
+        let studentCount = 12;
+
+        const SAMPLE_NAMES = [
+            "김민준", "이서연", "박도윤", "최지우", "정하준", "강서윤",
+            "조은우", "윤지민", "장시우", "임하은", "한예준", "오수아",
+            "서지호", "신채원", "권유준", "황지아", "안현우", "송다은",
+            "전주원", "홍소율", "유건우", "고아린", "문선우", "양지유",
+            "손준서", "배서현", "백승우", "허민서", "노연우", "남채은"
+        ];
+        let studentNames = [...SAMPLE_NAMES];
+
+        let multiState = {
+            client: null,
+            roomCode: null,
+            isHost: false,
+            playersMap: {},
+            syncInterval: null,
+            heartbeatInterval: null,
+            joinRetryTimer: null,
+            joinedConfirmed: false
+        };
+
+        function generateRoomCode() {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let code = '';
+            for (let i = 0; i < 6; i++) {
+                code += chars[Math.floor(Math.random() * chars.length)];
+            }
+            return code;
+        }
+
+        function setMultiStatus(msg, isError = false) {
+            const el = document.getElementById('multiStatusMsg');
+            if (!el) return;
+            if (!msg) {
+                el.classList.add('hidden');
+                el.textContent = '';
+                return;
+            }
+            el.classList.remove('hidden');
+            el.textContent = msg;
+            el.className = isError
+                ? 'mt-2 text-xs font-bold text-center px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-700'
+                : 'mt-2 text-xs font-bold text-center px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-indigo-700';
+        }
+
+        function publishRoomMsg(code, payload) {
+            if (!multiState.client || !multiState.client.connected || !code) return;
+            try {
+                multiState.client.publish(TOPIC_PREFIX + code, JSON.stringify(payload), { qos: 0 });
+            } catch (e) {}
+        }
+
+        function syncHostRoomSettings() {
+            if (gameMode === 'multi' && multiState.isHost && multiState.roomCode) {
+                publishRoomMsg(multiState.roomCode, {
+                    type: 'roomState',
+                    hostId: currentUserId,
+                    players: multiState.playersMap,
+                    settings: {
+                        mapIndex: selectedMapIndex,
+                        laps: selectedLaps,
+                        targetCount: studentCount,
+                        fillBots: document.getElementById('fillBotsCheckbox')?.checked ?? true
+                    }
+                });
+            }
+        }
+
+        function renderConnectedPlayersList() {
+            const listEl = document.getElementById('connectedPlayersList');
+            const countEl = document.getElementById('connectedPlayerCount');
+            if (!listEl || !countEl) return;
+            const players = Object.values(multiState.playersMap).sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+            countEl.textContent = players.length;
+            listEl.innerHTML = players.map((p, idx) => `
+                <div class="bg-white border ${p.uid === currentUserId ? 'border-yellow-400 bg-yellow-50' : 'border-indigo-200'} rounded-xl px-2.5 py-1.5 text-xs font-bold flex items-center justify-between shadow-sm">
+                    <span class="truncate">${idx === 0 ? '👑 ' : '🏎️ '}${p.name}</span>
+                    ${p.uid === currentUserId ? '<span class="text-[10px] bg-yellow-400 text-amber-950 px-1 rounded ml-1">나</span>' : ''}
+                </div>
+            `).join('');
+        }
+
+        function activateRoomUI(code) {
+            document.getElementById('multiEntryView').classList.add('hidden');
+            document.getElementById('multiRoomActiveView').classList.remove('hidden');
+            document.getElementById('displayRoomCode').textContent = code;
+            const badge = document.getElementById('hostStatusBadge');
+            if (badge) {
+                badge.textContent = multiState.isHost ? '👑 방장 권한' : '🙋 참가자 대기 중';
+            }
+            renderConnectedPlayersList();
+            updateMultiStartButton();
+        }
+
+        window.copyRoomCode = function() {
+            if (!multiState.roomCode) return;
+            const temp = document.createElement('input');
+            temp.value = multiState.roomCode;
+            document.body.appendChild(temp);
+            temp.select();
+            document.execCommand('copy');
+            document.body.removeChild(temp);
+            setMultiStatus(`📋 입장 코드 [${multiState.roomCode}]가 클립보드에 복사되었습니다!`);
+        };
+
+        window.copyInviteLink = function() {
+            if (!multiState.roomCode) return;
+            const href = window.location.href || '';
+            if (href.startsWith('about:') || href.startsWith('blob:') || href.startsWith('file:')) {
+                setMultiStatus(`⚠️ 현재 미리보기(로컬) 화면에서는 링크 공유가 불가합니다. Netlify에 올린 실제 웹 주소에서 공유해 주세요! (방 코드: ${multiState.roomCode})`, true);
+                return;
+            }
+            const url = new URL(href);
+            url.searchParams.set('room', multiState.roomCode);
+            const temp = document.createElement('input');
+            temp.value = url.toString();
+            document.body.appendChild(temp);
+            temp.select();
+            document.execCommand('copy');
+            document.body.removeChild(temp);
+            setMultiStatus(`🔗 초대 링크가 복사되었습니다! 친구에게 보내면 방 코드 [${multiState.roomCode}]가 자동 입력됩니다.`);
+        };
+
+        window.leaveOnlineRoom = function() {
+            if (multiState.syncInterval) clearInterval(multiState.syncInterval);
+            if (multiState.heartbeatInterval) clearInterval(multiState.heartbeatInterval);
+            if (multiState.joinRetryTimer) clearInterval(multiState.joinRetryTimer);
+            if (multiState.client) {
+                try { multiState.client.end(true); } catch (e) {}
+            }
+            multiState = {
+                client: null,
+                roomCode: null,
+                isHost: false,
+                playersMap: {},
+                syncInterval: null,
+                heartbeatInterval: null,
+                joinRetryTimer: null,
+                joinedConfirmed: false
+            };
+            const entryView = document.getElementById('multiEntryView');
+            const activeView = document.getElementById('multiRoomActiveView');
+            if (entryView) entryView.classList.remove('hidden');
+            if (activeView) activeView.classList.add('hidden');
+            setMultiStatus('');
+            updateMultiStartButton();
+        };
+
+        function connectMqttBroker(onConnected, onError) {
+            if (typeof mqtt === 'undefined') {
+                onError('실시간 통신 모듈을 불러오지 못했습니다. 새로고침해 주세요.');
+                return;
+            }
+            let brokerIdx = 0;
+            let settled = false;
+
+            const tryBroker = () => {
+                if (settled) return;
+                const url = MQTT_BROKERS[brokerIdx];
+                const client = mqtt.connect(url, {
+                    clientId: 'skgp_' + currentUserId + '_' + Math.random().toString(36).slice(2, 6),
+                    clean: true,
+                    connectTimeout: 6000,
+                    reconnectPeriod: 2000
+                });
+
+                const fallbackTimer = setTimeout(() => {
+                    if (settled) return;
+                    try { client.end(true); } catch (e) {}
+                    brokerIdx++;
+                    if (brokerIdx < MQTT_BROKERS.length) {
+                        tryBroker();
+                    } else {
+                        settled = true;
+                        onError('클라우드 서버 응답이 지연되고 있습니다. 네트워크 상태를 확인 후 다시 눌러주세요.');
+                    }
+                }, 6500);
+
+                client.on('connect', () => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(fallbackTimer);
+                    onConnected(client);
+                });
+
+                client.on('error', () => {
+                    // fallbackTimer가 다음 브로커로 자동 전환 처리
+                });
+            };
+
+            tryBroker();
+        }
+
+        function handleIncomingRoomMessage(code, data) {
+            if (!data || !data.type) return;
+
+            if (multiState.isHost) {
+                if (data.type === 'joinRequest' && data.player) {
+                    const isNew = !multiState.playersMap[data.player.uid];
+                    multiState.playersMap[data.player.uid] = data.player;
+                    renderConnectedPlayersList();
+                    syncHostRoomSettings();
+                    if (isNew) {
+                        setMultiStatus(`✅ [${data.player.name}]님이 입장했습니다! (현재 ${Object.keys(multiState.playersMap).length}명)`);
+                    }
+                } else if (data.type === 'state' && data.uid && data.uid !== currentUserId && multiState.playersMap[data.uid]) {
+                    Object.assign(multiState.playersMap[data.uid], data.state);
+                } else if (data.type === 'itemAttack' && data.attackerId !== currentUserId) {
+                    applyRemoteItemAttack(data);
+                }
+            } else {
+                if (data.type === 'roomState') {
+                    multiState.playersMap = data.players || {};
+                    if (!multiState.joinedConfirmed && multiState.playersMap[currentUserId]) {
+                        multiState.joinedConfirmed = true;
+                        if (multiState.joinRetryTimer) {
+                            clearInterval(multiState.joinRetryTimer);
+                            multiState.joinRetryTimer = null;
+                        }
+                        const joinBtn = document.getElementById('joinRoomBtn');
+                        if (joinBtn) joinBtn.disabled = false;
+                        setMultiStatus(`✅ [${code}] 방 입장 완료! 방장이 출발하기를 기다려 주세요.`);
+                        activateRoomUI(code);
+                    } else if (multiState.joinedConfirmed) {
+                        renderConnectedPlayersList();
+                    }
+                    if (data.settings) {
+                        selectMap(data.settings.mapIndex || 0);
+                        selectLaps(data.settings.laps || 2);
+                        setStudentCount(data.settings.targetCount || 12);
+                    }
+                } else if (data.type === 'startRace') {
+                    if (data.players) multiState.playersMap = data.players;
+                    startRaceFromRoom(data.roomData || {});
+                } else if (data.type === 'hostSyncAll' && data.players) {
+                    Object.keys(data.players).forEach(uid => {
+                        if (uid !== currentUserId) {
+                            multiState.playersMap[uid] = data.players[uid];
+                        }
+                    });
+                } else if (data.type === 'itemAttack' && data.attackerId !== currentUserId) {
+                    applyRemoteItemAttack(data);
+                }
+            }
+        }
+
+        window.createOnlineRoom = function() {
+            const createBtn = document.getElementById('createRoomBtn');
+            if (createBtn) createBtn.disabled = true;
+
+            leaveOnlineRoom();
+            setMultiStatus('⏳ 실시간 클라우드 방을 생성하는 중...');
+
+            const myName = document.getElementById('myMultiNameInput').value.trim() || '방장학생';
+            const code = generateRoomCode();
+
+            connectMqttBroker((client) => {
+                multiState.client = client;
+                multiState.roomCode = code;
+                multiState.isHost = true;
+                multiState.playersMap[currentUserId] = {
+                    uid: currentUserId,
+                    name: myName,
+                    joinedAt: Date.now(),
+                    progress: 0,
+                    lap: 1,
+                    speed: 0,
+                    posX: 0,
+                    posZ: 0,
+                    heading: 0,
+                    finished: false,
+                    finishTime: 0
+                };
+
+                client.subscribe(TOPIC_PREFIX + code, { qos: 0 }, () => {
+                    if (createBtn) createBtn.disabled = false;
+                    setMultiStatus(`✅ 방 생성 완료! 친구들이 코드 [${code}]를 입력하면 즉시 입장됩니다.`);
+                    activateRoomUI(code);
+                    syncHostRoomSettings();
+                });
+
+                client.on('message', (topic, message) => {
+                    try {
+                        handleIncomingRoomMessage(code, JSON.parse(message.toString()));
+                    } catch (e) {}
+                });
+
+                // 대기실 상태 주기적 방송 (참가자가 언제든 즉시 방 정보를 받도록 유지)
+                multiState.heartbeatInterval = setInterval(() => {
+                    if (multiState.isHost && !raceState.running) {
+                        syncHostRoomSettings();
+                    }
+                }, 1500);
+            }, (errMsg) => {
+                if (createBtn) createBtn.disabled = false;
+                setMultiStatus('⚠️ ' + errMsg, true);
+            });
+        };
+
+        window.joinOnlineRoom = function() {
+            const rawInput = document.getElementById('joinCodeInput').value || '';
+            const code = rawInput.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+            document.getElementById('joinCodeInput').value = code;
+
+            if (code.length !== 6) {
+                setMultiStatus('⚠️ 6자리 방 입장 코드를 정확히 입력해 주세요. (현재 ' + code.length + '자리)', true);
+                return;
+            }
+
+            const joinBtn = document.getElementById('joinRoomBtn');
+            if (joinBtn) joinBtn.disabled = true;
+
+            leaveOnlineRoom();
+            setMultiStatus(`⏳ 방 [${code}]에 접속하는 중...`);
+
+            const myName = document.getElementById('myMultiNameInput').value.trim() || '참가학생';
+
+            connectMqttBroker((client) => {
+                multiState.client = client;
+                multiState.roomCode = code;
+                multiState.isHost = false;
+                multiState.joinedConfirmed = false;
+
+                const meObj = {
+                    uid: currentUserId,
+                    name: myName,
+                    joinedAt: Date.now(),
+                    progress: 0,
+                    lap: 1,
+                    speed: 0,
+                    posX: 0,
+                    posZ: 0,
+                    heading: 0,
+                    finished: false,
+                    finishTime: 0
+                };
+                multiState.playersMap[currentUserId] = meObj;
+
+                client.on('message', (topic, message) => {
+                    try {
+                        handleIncomingRoomMessage(code, JSON.parse(message.toString()));
+                    } catch (e) {}
+                });
+
+                client.subscribe(TOPIC_PREFIX + code, { qos: 0 }, () => {
+                    publishRoomMsg(code, { type: 'joinRequest', player: meObj });
+                    let tries = 1;
+                    multiState.joinRetryTimer = setInterval(() => {
+                        if (multiState.joinedConfirmed) {
+                            clearInterval(multiState.joinRetryTimer);
+                            multiState.joinRetryTimer = null;
+                            return;
+                        }
+                        tries++;
+                        if (tries > 10) {
+                            clearInterval(multiState.joinRetryTimer);
+                            multiState.joinRetryTimer = null;
+                            if (joinBtn) joinBtn.disabled = false;
+                            leaveOnlineRoom();
+                            setMultiStatus(`❌ [${code}] 방의 응답이 없습니다. 방장 화면이 켜져 있는지와 6자리 코드를 확인해 주세요.`, true);
+                            return;
+                        }
+                        publishRoomMsg(code, { type: 'joinRequest', player: meObj });
+                    }, 1000);
+                });
+            }, (errMsg) => {
+                if (joinBtn) joinBtn.disabled = false;
+                setMultiStatus('⚠️ ' + errMsg, true);
+            });
+        };
+
+        function updateMultiStartButton() {
+            const startBtn = document.getElementById('startRaceBtn');
+            if (!startBtn || gameMode !== 'multi') return;
+            if (!multiState.roomCode) {
+                startBtn.disabled = true;
+                startBtn.textContent = "🔒 먼저 방을 만들거나 입장하세요";
+            } else if (multiState.isHost) {
+                startBtn.disabled = false;
+                startBtn.textContent = "🏁 방장 권한으로 레이스 출발!";
+            } else {
+                startBtn.disabled = true;
+                startBtn.textContent = "⏳ 방장이 출발하기를 기다리는 중...";
+            }
+        }
+
+        window.selectMap = function(idx) {
+            selectedMapIndex = idx;
+            document.querySelectorAll('.map-btn').forEach((btn, i) => {
+                if (i === idx) {
+                    btn.className = "map-btn active border-2 border-blue-500 bg-blue-50 rounded-xl p-2 text-center transition";
+                } else {
+                    btn.className = "map-btn border-2 border-slate-200 bg-white rounded-xl p-2 text-center transition";
+                }
+            });
+            syncHostRoomSettings();
+        };
+
+        window.selectLaps = function(laps) {
+            selectedLaps = laps;
+            document.querySelectorAll('.lap-btn').forEach((btn, i) => {
+                if (i + 1 === laps) {
+                    btn.className = "lap-btn active border-2 border-emerald-500 bg-emerald-50 rounded-xl py-1.5 font-game text-base text-emerald-700";
+                } else {
+                    btn.className = "lap-btn border-2 border-slate-200 bg-white rounded-xl py-1.5 font-game text-base text-slate-700";
+                }
+            });
+            syncHostRoomSettings();
+        };
+
+        window.setStudentCount = function(count) {
+            studentCount = Math.max(2, Math.min(30, parseInt(count, 10) || 12));
+            const range = document.getElementById('studentCountRange');
+            const badge = document.getElementById('studentCountBadge');
+            const targetLabel = document.getElementById('targetTotalLabel');
+            if (range) range.value = studentCount;
+            if (badge) badge.textContent = `${studentCount}명`;
+            if (targetLabel) targetLabel.textContent = studentCount;
+            renderStudentInputs();
+            syncHostRoomSettings();
+        };
+
+        window.switchMode = function(mode) {
+            gameMode = mode;
+            const tabSingle = document.getElementById('tabSingle');
+            const tabMulti = document.getElementById('tabMulti');
+            const multiLobby = document.getElementById('multiLobbySection');
+            const singlePanel = document.getElementById('singleRosterPanel');
+            const multiGuide = document.getElementById('multiGuidePanel');
+            const startBtn = document.getElementById('startRaceBtn');
+
+            if (mode === 'single') {
+                tabSingle.className = "px-3 sm:px-4 py-2.5 rounded-xl font-game text-xs sm:text-base transition bg-white text-blue-700 shadow text-center";
+                tabMulti.className = "px-3 sm:px-4 py-2.5 rounded-xl font-game text-xs sm:text-base transition text-slate-700 hover:text-slate-900 text-center";
+                multiLobby.classList.add('hidden');
+                singlePanel.classList.remove('hidden');
+                multiGuide.classList.add('hidden');
+                multiGuide.classList.remove('flex');
+                startBtn.disabled = false;
+                startBtn.textContent = "🏁 레이스 출발하기!";
+            } else {
+                tabMulti.className = "px-3 sm:px-4 py-2.5 rounded-xl font-game text-xs sm:text-base transition bg-white text-indigo-700 shadow text-center";
+                tabSingle.className = "px-3 sm:px-4 py-2.5 rounded-xl font-game text-xs sm:text-base transition text-slate-700 hover:text-slate-900 text-center";
+                multiLobby.classList.remove('hidden');
+                singlePanel.classList.add('hidden');
+                multiGuide.classList.remove('hidden');
+                multiGuide.classList.add('flex');
+                updateMultiStartButton();
+            }
+        };
+
+        function renderStudentInputs() {
+            const grid = document.getElementById('studentInputsGrid');
+            if (!grid) return;
+            let html = '';
+            for (let i = 0; i < studentCount; i++) {
+                const isMe = i === 0;
+                html += `
+                    <div class="flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-xl border ${isMe ? 'border-yellow-400 bg-yellow-50' : 'border-slate-200'} shadow-sm">
+                        <span class="font-game text-xs ${isMe ? 'text-amber-600' : 'text-slate-400'} w-5">${i + 1}</span>
+                        <input type="text" value="${studentNames[i] || `학생${i + 1}`}" maxlength="10"
+                            onchange="studentNames[${i}] = this.value"
+                            class="w-full text-xs sm:text-sm font-bold text-slate-800 bg-transparent focus:outline-none">
+                        ${isMe ? '<span class="text-[10px] bg-yellow-400 text-amber-950 font-black px-1.5 py-0.5 rounded">나</span>' : ''}
+                    </div>
+                `;
+            }
+            grid.innerHTML = html;
+        }
+
+        window.fillSampleNames = function() {
+            const shuffled = [...SAMPLE_NAMES].sort(() => Math.random() - 0.5);
+            for (let i = 0; i < 30; i++) {
+                studentNames[i] = shuffled[i % shuffled.length];
+            }
+            renderStudentInputs();
+        };
+
+        // ==========================================
+        // 4. 3D 레이싱 엔진 & 게임 로직
+        // ==========================================
+        const KART_COLORS = [0xef4444, 0x3b82f6, 0x10b981, 0xf59e0b, 0x8b5cf6, 0xec4899, 0x06b6d4, 0xf97316, 0x84cc16, 0x6366f1];
+        const ITEMS_INFO = [
+            { id: 'boost', icon: '🚀', name: '부스터' },
+            { id: 'bubble', icon: '🫧', name: '물풍선' },
+            { id: 'banana', icon: '🍌', name: '바나나' },
+            { id: 'puddle', icon: '💧', name: '물웅덩이' },
+            { id: 'ufo', icon: '🛸', name: '1등 우주선' }
+        ];
+        const OBSTACLE_EMOJIS = ['🧯', '🗑️', '🪑', '📮', '🛞', '🚲', '🚧', '📦'];
+
+        let scene, camera, renderer, trackCurve;
+        let karts = [];
+        let obstacles = [];
+        let itemBoxes = [];
+        let hazards = []; // 바나나, 물웅덩이
+        let keys = {};
+        let animFrameId = null;
+
+        let raceState = {
+            running: false,
+            started: false,
+            finished: false,
+            startTime: 0,
+            firstFinishTime: null,
+            maxLaps: 2,
+            mapIndex: 0
+        };
+
+        let lastToastTime = 0;
+        function showSingleToast(msg) {
+            const now = Date.now();
+            if (now - lastToastTime < 900) return;
+            lastToastTime = now;
+            const container = document.getElementById('eventToastContainer');
+            if (!container) return;
+            container.innerHTML = `
+                <div class="bg-slate-900/90 text-yellow-300 font-game text-sm sm:text-base px-5 py-2 rounded-full border-2 border-yellow-400 shadow-2xl whitespace-nowrap">
+                    ${msg}
+                </div>
+            `;
+            clearTimeout(container._timer);
+            container._timer = setTimeout(() => { container.innerHTML = ''; }, 2500);
+        }
+
+        function createLabelSprite(text, isMe = false) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = isMe ? 'rgba(234, 179, 8, 0.92)' : 'rgba(15, 23, 42, 0.82)';
+            ctx.beginPath();
+            ctx.roundRect(16, 8, 224, 48, 20);
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+
+            ctx.fillStyle = isMe ? '#0f172a' : '#ffffff';
+            ctx.font = 'bold 26px "Jua", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 128, 33);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+            const sprite = new THREE.Sprite(mat);
+            sprite.scale.set(4.2, 1.05, 1);
+            return sprite;
+        }
+
+        function createEmojiSprite(emoji, scale = 3.2) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 128;
+            canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            ctx.font = '90px serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(emoji, 64, 68);
+            const tex = new THREE.CanvasTexture(canvas);
+            const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+            const sprite = new THREE.Sprite(mat);
+            sprite.scale.set(scale, scale, 1);
+            return sprite;
+        }
+
+        function createQuestionBoxTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+
+            // 무지개/하늘빛 카트 아이템 박스 그라데이션 배경
+            const grad = ctx.createLinearGradient(0, 0, 256, 256);
+            grad.addColorStop(0, '#38bdf8');
+            grad.addColorStop(0.5, '#818cf8');
+            grad.addColorStop(1, '#f472b6');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, 256, 256);
+
+            // 밝은 테두리 프레임
+            ctx.strokeStyle = '#fef08a';
+            ctx.lineWidth = 22;
+            ctx.strokeRect(11, 11, 234, 234);
+
+            // 중앙 물음표(?) 그림자 및 텍스트
+            ctx.font = 'bold 170px "Jua", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+            ctx.fillText('?', 134, 142);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText('?', 128, 134);
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function createKartMesh(colorHex, name, isMe) {
+            const group = new THREE.Group();
+
+            // 차체
+            const body = new THREE.Mesh(
+                new THREE.BoxGeometry(2.1, 0.75, 3.2),
+                new THREE.MeshLambertMaterial({ color: colorHex })
+            );
+            body.position.y = 0.65;
+            group.add(body);
+
+            // 앞 범퍼
+            const bumper = new THREE.Mesh(
+                new THREE.BoxGeometry(2.3, 0.45, 0.6),
+                new THREE.MeshLambertMaterial({ color: 0xffffff })
+            );
+            bumper.position.set(0, 0.5, 1.65);
+            group.add(bumper);
+
+            // 귀여운 학생 캐릭터 머리 & 헬멧
+            const head = new THREE.Mesh(
+                new THREE.SphereGeometry(0.62, 16, 16),
+                new THREE.MeshLambertMaterial({ color: 0xffedd5 })
+            );
+            head.position.set(0, 1.45, -0.1);
+            group.add(head);
+
+            const helmet = new THREE.Mesh(
+                new THREE.SphereGeometry(0.66, 16, 16, 0, Math.PI * 2, 0, Math.PI * 0.55),
+                new THREE.MeshLambertMaterial({ color: colorHex })
+            );
+            helmet.position.set(0, 1.48, -0.1);
+            group.add(helmet);
+
+            // 바퀴 4개
+            const wheelGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.4, 12);
+            const wheelMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+            [[-1.15, 0.45, 1.05], [1.15, 0.45, 1.05], [-1.15, 0.45, -1.05], [1.15, 0.45, -1.05]].forEach(pos => {
+                const w = new THREE.Mesh(wheelGeo, wheelMat);
+                w.rotation.z = Math.PI / 2;
+                w.position.set(...pos);
+                group.add(w);
+            });
+
+            // 이름표
+            const label = createLabelSprite(name, isMe);
+            label.position.set(0, 2.75, 0);
+            group.add(label);
+
+            // UFO 감속 이펙트 메시 (평소 숨김)
+            const ufoGroup = new THREE.Group();
+            const disc = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.6, 1.5, 0.45, 16),
+                new THREE.MeshLambertMaterial({ color: 0xa855f7 })
+            );
+            const beam = new THREE.Mesh(
+                new THREE.ConeGeometry(1.3, 3.2, 16, 1, true),
+                new THREE.MeshBasicMaterial({ color: 0xc084fc, transparent: true, opacity: 0.35, side: THREE.DoubleSide })
+            );
+            beam.position.y = -1.6;
+            ufoGroup.add(disc);
+            ufoGroup.add(beam);
+            ufoGroup.position.set(0, 4.1, 0);
+            ufoGroup.visible = false;
+            group.add(ufoGroup);
+
+            // 부스터 불꽃 이펙트 메시 (평소 숨김)
+            const flameGroup = new THREE.Group();
+            const outerFlame = new THREE.Mesh(
+                new THREE.ConeGeometry(0.55, 2.2, 12),
+                new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.85 })
+            );
+            outerFlame.rotation.x = -Math.PI / 2;
+            outerFlame.position.z = -1.1;
+
+            const innerFlame = new THREE.Mesh(
+                new THREE.ConeGeometry(0.32, 1.5, 12),
+                new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.95 })
+            );
+            innerFlame.rotation.x = -Math.PI / 2;
+            innerFlame.position.z = -0.8;
+
+            flameGroup.add(outerFlame);
+            flameGroup.add(innerFlame);
+            flameGroup.position.set(0, 0.65, -1.6);
+            flameGroup.visible = false;
+            group.add(flameGroup);
+
+            return { group, ufoGroup, flameGroup };
+        }
+
+        function buildTrackScene(mapIdx) {
+            const container = document.getElementById('threeContainer');
+            container.innerHTML = '';
+
+            scene = new THREE.Scene();
+            const skyColors = [0x7dd3fc, 0x38bdf8, 0x0f172a];
+            const groundColors = [0x4ade80, 0xfde047, 0x1e293b];
+            scene.background = new THREE.Color(skyColors[mapIdx]);
+            scene.fog = new THREE.Fog(skyColors[mapIdx], 120, 380);
+
+            camera = new THREE.PerspectiveCamera(62, container.clientWidth / container.clientHeight, 0.1, 500);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            container.appendChild(renderer.domElement);
+
+            // 조명
+            const amb = new THREE.AmbientLight(0xffffff, mapIdx === 2 ? 0.65 : 0.85);
+            scene.add(amb);
+            const dir = new THREE.DirectionalLight(0xffffff, 0.7);
+            dir.position.set(80, 150, 60);
+            scene.add(dir);
+
+            // 바닥 지형
+            const ground = new THREE.Mesh(
+                new THREE.PlaneGeometry(1200, 1200),
+                new THREE.MeshLambertMaterial({ color: groundColors[mapIdx] })
+            );
+            ground.rotation.x = -Math.PI / 2;
+            ground.position.y = -0.1;
+            scene.add(ground);
+
+            // S자 커브가 포함된 폐곡선 트랙 생성
+            const rawPts = [];
+            const numPts = 24;
+            for (let i = 0; i < numPts; i++) {
+                const a = (i / numPts) * Math.PI * 2;
+                const sCurve = Math.sin(a * 3) * (mapIdx === 0 ? 32 : mapIdx === 1 ? 45 : 38);
+                const rx = 145 + sCurve;
+                const rz = 115 + Math.cos(a * 2) * 28;
+                rawPts.push(new THREE.Vector3(Math.sin(a) * rx, 0, Math.cos(a) * rz));
+            }
+            trackCurve = new THREE.CatmullRomCurve3(rawPts, true);
+
+            // 아스팔트 도로 리본 메시 생성
+            const segments = 320;
+            const roadHalfWidth = 13;
+            const positions = [];
+            const indices = [];
+            for (let i = 0; i <= segments; i++) {
+                const t = i / segments;
+                const pt = trackCurve.getPointAt(t);
+                const tan = trackCurve.getTangentAt(t).normalize();
+                const right = new THREE.Vector3(-tan.z, 0, tan.x);
+
+                const leftPt = pt.clone().addScaledVector(right, -roadHalfWidth);
+                const rightPt = pt.clone().addScaledVector(right, roadHalfWidth);
+                positions.push(leftPt.x, 0.05, leftPt.z);
+                positions.push(rightPt.x, 0.05, rightPt.z);
+
+                if (i < segments) {
+                    const base = i * 2;
+                    indices.push(base, base + 1, base + 2);
+                    indices.push(base + 1, base + 3, base + 2);
+                }
+            }
+            const roadGeo = new THREE.BufferGeometry();
+            roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            roadGeo.setIndex(indices);
+            roadGeo.computeVertexNormals();
+            const roadMat = new THREE.MeshLambertMaterial({
+                color: mapIdx === 2 ? 0x334155 : 0x475569,
+                side: THREE.DoubleSide
+            });
+            scene.add(new THREE.Mesh(roadGeo, roadMat));
+
+            // 도로 양옆 안전 펜스 (가드레일) 추가
+            const fenceRedMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
+            const fenceWhiteMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+            const fenceSegments = 160;
+            for (let i = 0; i < fenceSegments; i++) {
+                const t1 = i / fenceSegments;
+                const t2 = (i + 1) / fenceSegments;
+                const pt1 = trackCurve.getPointAt(t1);
+                const pt2 = trackCurve.getPointAt(t2);
+                const tan1 = trackCurve.getTangentAt(t1).normalize();
+                const tan2 = trackCurve.getTangentAt(t2).normalize();
+                const right1 = new THREE.Vector3(-tan1.z, 0, tan1.x);
+                const right2 = new THREE.Vector3(-tan2.z, 0, tan2.x);
+                const mat = i % 2 === 0 ? fenceRedMat : fenceWhiteMat;
+
+                [-1, 1].forEach(side => {
+                    const pA = pt1.clone().addScaledVector(right1, side * (roadHalfWidth + 0.6));
+                    const pB = pt2.clone().addScaledVector(right2, side * (roadHalfWidth + 0.6));
+                    const segLen = pA.distanceTo(pB);
+                    const mid = pA.clone().add(pB).multiplyScalar(0.5);
+
+                    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.85, segLen + 0.15), mat);
+                    rail.position.set(mid.x, 0.55, mid.z);
+                    rail.rotation.y = Math.atan2(pB.x - pA.x, pB.z - pA.z);
+                    scene.add(rail);
+                });
+            }
+
+            // 결승선 체크무늬 아치
+            const startPt = trackCurve.getPointAt(0);
+            const startTan = trackCurve.getTangentAt(0).normalize();
+            const finishLine = new THREE.Mesh(
+                new THREE.BoxGeometry(roadHalfWidth * 2, 0.15, 3),
+                new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+            );
+            finishLine.position.copy(startPt);
+            finishLine.position.y = 0.08;
+            finishLine.rotation.y = Math.atan2(startTan.x, startTan.z);
+            scene.add(finishLine);
+
+            // 실생활 장애물 배치
+            obstacles = [];
+            const obsCount = 18;
+            for (let i = 0; i < obsCount; i++) {
+                const t = 0.07 + (i / obsCount) * 0.88;
+                const pt = trackCurve.getPointAt(t);
+                const tan = trackCurve.getTangentAt(t).normalize();
+                const right = new THREE.Vector3(-tan.z, 0, tan.x);
+                const offset = ((i % 3) - 1) * 6.5;
+                const pos = pt.clone().addScaledVector(right, offset);
+
+                const emoji = OBSTACLE_EMOJIS[i % OBSTACLE_EMOJIS.length];
+                const sprite = createEmojiSprite(emoji, 3.6);
+                sprite.position.set(pos.x, 1.8, pos.z);
+                scene.add(sprite);
+                obstacles.push({ pos, radius: 1.9, emoji });
+            }
+
+            // 아이템 박스 라인 배치 (? 물음표 텍스처 적용)
+            itemBoxes = [];
+            const qBoxTexture = createQuestionBoxTexture();
+            const qBoxMaterial = new THREE.MeshLambertMaterial({ map: qBoxTexture });
+            [0.18, 0.42, 0.66, 0.86].forEach(t => {
+                const pt = trackCurve.getPointAt(t);
+                const tan = trackCurve.getTangentAt(t).normalize();
+                const right = new THREE.Vector3(-tan.z, 0, tan.x);
+                [-6, 0, 6].forEach(offset => {
+                    const pos = pt.clone().addScaledVector(right, offset);
+                    const box = new THREE.Mesh(
+                        new THREE.BoxGeometry(2.1, 2.1, 2.1),
+                        qBoxMaterial
+                    );
+                    box.position.set(pos.x, 1.6, pos.z);
+                    scene.add(box);
+                    itemBoxes.push({ mesh: box, pos, cooldown: 0 });
+                });
+            });
+        }
+
+        window.handleStartButtonClick = function() {
+            if (gameMode === 'single') {
+                const participants = [];
+                for (let i = 0; i < studentCount; i++) {
+                    participants.push({
+                        id: i === 0 ? 'me' : `bot_${i}`,
+                        name: (studentNames[i] || `학생${i + 1}`).trim() || `학생${i + 1}`,
+                        isMe: i === 0,
+                        isBot: i !== 0
+                    });
+                }
+                startLocalOrMultiRace(participants, selectedMapIndex, selectedLaps);
+            } else if (gameMode === 'multi' && multiState.roomCode && multiState.isHost) {
+                const roomData = {
+                    mapIndex: selectedMapIndex,
+                    laps: selectedLaps,
+                    targetCount: studentCount,
+                    fillBots: document.getElementById('fillBotsCheckbox')?.checked ?? true,
+                    raceStartedAt: Date.now()
+                };
+                publishRoomMsg(multiState.roomCode, {
+                    type: 'startRace',
+                    roomData,
+                    players: multiState.playersMap
+                });
+                startRaceFromRoom(roomData);
+            }
+        };
+
+        function startRaceFromRoom(roomData) {
+            const players = Object.values(multiState.playersMap).sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+            const participants = players.map(p => ({
+                id: p.uid,
+                name: p.name,
+                isMe: p.uid === currentUserId,
+                isBot: false
+            }));
+
+            const target = roomData.targetCount || studentCount;
+            if (roomData.fillBots) {
+                let botIdx = 1;
+                while (participants.length < target) {
+                    participants.push({
+                        id: `bot_${botIdx}`,
+                        name: SAMPLE_NAMES[(participants.length) % SAMPLE_NAMES.length] + '(AI)',
+                        isMe: false,
+                        isBot: true
+                    });
+                    botIdx++;
+                }
+            }
+            startLocalOrMultiRace(participants, roomData.mapIndex || 0, roomData.laps || 2);
+        }
+
+        function startLocalOrMultiRace(participants, mapIdx, laps) {
+            document.getElementById('lobbyScreen').classList.add('hidden');
+            const resModal = document.getElementById('resultModal');
+            if (resModal) resModal.classList.add('hidden');
+            document.getElementById('gameScreen').classList.remove('hidden');
+            document.getElementById('finishGraceBanner').classList.add('hidden');
+
+            document.getElementById('hudMaxLap').textContent = laps;
+            document.getElementById('hudTotal').textContent = participants.length;
+            document.getElementById('hudModeTag').textContent = gameMode === 'multi' ? 'LIVE' : 'AI';
+
+            buildTrackScene(mapIdx);
+            resizeGameViewport();
+
+            karts = [];
+            const startTan = trackCurve.getTangentAt(0).normalize();
+            const startHeading = Math.atan2(startTan.x, startTan.z);
+
+            participants.forEach((p, idx) => {
+                // 모든 참가 학생이 동일한 출발선에서 시작하도록 정렬
+                const spread = participants.length > 1 ? ((idx / (participants.length - 1)) * 2 - 1) : 0;
+                const gridT = 0.994;
+                const pt = trackCurve.getPointAt(gridT);
+                const tan = trackCurve.getTangentAt(gridT).normalize();
+                const right = new THREE.Vector3(-tan.z, 0, tan.x);
+                const pos = pt.clone().addScaledVector(right, spread * 9.5);
+
+                const color = KART_COLORS[idx % KART_COLORS.length];
+                const { group, ufoGroup, flameGroup } = createKartMesh(color, p.name, p.isMe);
+                group.position.set(pos.x, 0, pos.z);
+                group.rotation.y = startHeading;
+                scene.add(group);
+
+                karts.push({
+                    ...p,
+                    color,
+                    mesh: group,
+                    ufoMesh: ufoGroup,
+                    flameMesh: flameGroup,
+                    pos: pos.clone(),
+                    heading: startHeading,
+                    speed: 0,
+                    maxSpeed: 52 + (p.isBot ? (Math.random() * 6 - 2) : 2),
+                    lap: 1,
+                    lastT: gridT,
+                    startedLap: false, // 출발선 첫 통과 체크용
+                    totalProgress: 0,
+                    heldItem: null,
+                    boostTimer: 0,
+                    slowTimer: 0,
+                    ufoTimer: 0,
+                    spinTimer: 0,
+                    finished: false,
+                    finishTime: null,
+                    aiLaneOffset: spread * 8.5
+                });
+            });
+
+            raceState = {
+                running: true,
+                started: false,
+                finished: false,
+                startTime: 0,
+                firstFinishTime: null,
+                maxLaps: laps,
+                mapIndex: mapIdx
+            };
+
+            updateHeldItemUI(null);
+            runStartCountdown();
+            if (gameMode === 'multi' && multiState.roomCode) {
+                startMultiSyncLoop();
+            }
+            if (!animFrameId) gameLoop();
+        }
+
+        function runStartCountdown() {
+            const overlay = document.getElementById('countdownOverlay');
+            const textEl = document.getElementById('countdownText');
+            overlay.classList.remove('hidden');
+            let count = 3;
+            textEl.textContent = count;
+            sound.playCountdown(false);
+
+            const timer = setInterval(() => {
+                count--;
+                if (count > 0) {
+                    textEl.textContent = count;
+                    sound.playCountdown(false);
+                } else if (count === 0) {
+                    textEl.textContent = 'GO!';
+                    sound.playCountdown(true);
+                    raceState.started = true;
+                    raceState.startTime = performance.now();
+                    sound.startBGM();
+                } else {
+                    overlay.classList.add('hidden');
+                    clearInterval(timer);
+                }
+            }, 850);
+        }
+
+        function updateHeldItemUI(item) {
+            const iconEl = document.getElementById('heldItemIcon');
+            const nameEl = document.getElementById('heldItemName');
+            const boxEl = document.getElementById('itemSlotBox');
+            if (!item) {
+                iconEl.textContent = '❓';
+                nameEl.textContent = '없음';
+                boxEl.classList.remove('item-box-active');
+            } else {
+                iconEl.textContent = item.icon;
+                nameEl.textContent = item.name;
+                boxEl.classList.add('item-box-active');
+            }
+        }
+
+        window.usePlayerItem = function() {
+            const me = karts.find(k => k.isMe);
+            if (!me || !me.heldItem || !raceState.started || me.finished) return;
+            triggerKartItem(me, me.heldItem);
+            me.heldItem = null;
+            updateHeldItemUI(null);
+        };
+
+        function triggerKartItem(userKart, item) {
+            if (item.id === 'boost') {
+                userKart.boostTimer = 2.6;
+                if (userKart.isMe) {
+                    sound.playBoost();
+                    showSingleToast('🚀 슈퍼 부스터 발동!');
+                }
+            } else if (item.id === 'ufo') {
+                // 현재 1등(본인이 1등이면 2등)에게 UFO 감속 공격
+                const sorted = [...karts].sort((a, b) => b.totalProgress - a.totalProgress);
+                const target = sorted[0]?.id === userKart.id ? sorted[1] : sorted[0];
+                if (target) {
+                    target.ufoTimer = 3.5;
+                    if (userKart.isMe) {
+                        sound.playUfo();
+                        showSingleToast(`🛸 1등 [${target.name}]에게 감속 우주선 발사!`);
+                        sendMultiItemAttack({ itemId: 'ufo', targetId: target.id, attackerId: userKart.id, attackerName: userKart.name });
+                    } else if (target.isMe) {
+                        sound.playUfo();
+                        showSingleToast(`🛸 [${userKart.name}]의 우주선 광선에 맞아 느려집니다!`);
+                    }
+                }
+            } else if (item.id === 'bubble') {
+                // 바로 앞 주자 물풍선 공격
+                const sorted = [...karts].sort((a, b) => b.totalProgress - a.totalProgress);
+                const myRankIdx = sorted.findIndex(k => k.id === userKart.id);
+                const target = myRankIdx > 0 ? sorted[myRankIdx - 1] : sorted[1];
+                if (target) {
+                    target.spinTimer = 1.6;
+                    target.speed *= 0.25;
+                    if (userKart.isMe) {
+                        sound.playHit();
+                        showSingleToast(`🫧 [${target.name}]을(를) 물풍선에 가뒀습니다!`);
+                        sendMultiItemAttack({ itemId: 'bubble', targetId: target.id, attackerId: userKart.id, attackerName: userKart.name });
+                    } else if (target.isMe) {
+                        sound.playHit();
+                        showSingleToast(`🫧 물풍선에 갇혔습니다!`);
+                    }
+                }
+            } else if (item.id === 'banana' || item.id === 'puddle') {
+                // 카트 뒤쪽에 함정 설치
+                const backPos = userKart.pos.clone().add(new THREE.Vector3(-Math.sin(userKart.heading) * 3.5, 0, -Math.cos(userKart.heading) * 3.5));
+                const emoji = item.id === 'banana' ? '🍌' : '💧';
+                const sprite = createEmojiSprite(emoji, 2.6);
+                sprite.position.set(backPos.x, 1.0, backPos.z);
+                scene.add(sprite);
+                hazards.push({ pos: backPos, type: item.id, sprite, ownerId: userKart.id, ttl: 18 });
+                if (userKart.isMe) {
+                    showSingleToast(`${emoji} 트랙에 ${item.name} 함정을 설치했습니다!`);
+                    sendMultiItemAttack({ itemId: item.id, posX: backPos.x, posZ: backPos.z, attackerId: userKart.id });
+                }
+            }
+        }
+
+        function sendMultiItemAttack(payload) {
+            if (gameMode !== 'multi' || !multiState.roomCode) return;
+            publishRoomMsg(multiState.roomCode, { type: 'itemAttack', ...payload });
+        }
+
+        function applyRemoteItemAttack(data) {
+            if (!raceState.running) return;
+            if (data.itemId === 'ufo') {
+                const target = karts.find(k => k.id === data.targetId);
+                if (target) {
+                    target.ufoTimer = 3.5;
+                    if (target.isMe) {
+                        sound.playUfo();
+                        showSingleToast(`🛸 [${data.attackerName}]의 우주선 광선에 맞아 느려집니다!`);
+                    }
+                }
+            } else if (data.itemId === 'bubble') {
+                const target = karts.find(k => k.id === data.targetId);
+                if (target) {
+                    target.spinTimer = 1.6;
+                    target.speed *= 0.25;
+                    if (target.isMe) {
+                        sound.playHit();
+                        showSingleToast(`🫧 [${data.attackerName}]의 물풍선에 갇혔습니다!`);
+                    }
+                }
+            } else if (data.itemId === 'banana' || data.itemId === 'puddle') {
+                const backPos = new THREE.Vector3(data.posX, 0, data.posZ);
+                const emoji = data.itemId === 'banana' ? '🍌' : '💧';
+                const sprite = createEmojiSprite(emoji, 2.6);
+                sprite.position.set(backPos.x, 1.0, backPos.z);
+                scene.add(sprite);
+                hazards.push({ pos: backPos, type: data.itemId, sprite, ownerId: data.attackerId, ttl: 18 });
+            }
+        }
+
+        function findNearestTrackT(pos) {
+            let bestT = 0;
+            let bestDist = Infinity;
+            const samples = 120;
+            for (let i = 0; i < samples; i++) {
+                const t = i / samples;
+                const d = pos.distanceToSquared(trackCurve.getPointAt(t));
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestT = t;
+                }
+            }
+            return { t: bestT, dist: Math.sqrt(bestDist) };
+        }
+
+        function startMultiSyncLoop() {
+            if (multiState.syncInterval) clearInterval(multiState.syncInterval);
+            multiState.syncInterval = setInterval(() => {
+                const me = karts.find(k => k.isMe);
+                if (!me || !multiState.roomCode) return;
+                const myState = {
+                    posX: me.pos.x,
+                    posZ: me.pos.z,
+                    heading: me.heading,
+                    speed: me.speed,
+                    lap: me.lap,
+                    progress: me.totalProgress,
+                    finished: me.finished,
+                    finishTime: me.finishTime || 0
+                };
+                if (multiState.isHost) {
+                    if (multiState.playersMap[currentUserId]) {
+                        Object.assign(multiState.playersMap[currentUserId], myState);
+                    }
+                    // 방장은 AI 카트 상태도 함께 동기화
+                    const allSync = { ...multiState.playersMap };
+                    karts.filter(k => k.isBot).forEach(bot => {
+                        allSync[bot.id] = {
+                            posX: bot.pos.x,
+                            posZ: bot.pos.z,
+                            heading: bot.heading,
+                            lap: bot.lap,
+                            progress: bot.totalProgress,
+                            finished: bot.finished,
+                            finishTime: bot.finishTime || 0
+                        };
+                    });
+                    publishRoomMsg(multiState.roomCode, { type: 'hostSyncAll', players: allSync });
+                } else {
+                    publishRoomMsg(multiState.roomCode, { type: 'state', uid: currentUserId, state: myState });
+                }
+            }, 90);
+        }
+
+        let lastFrameTime = performance.now();
+        function gameLoop(now = performance.now()) {
+            animFrameId = requestAnimationFrame(gameLoop);
+            const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+            lastFrameTime = now;
+
+            if (!raceState.running || !scene || !renderer) return;
+
+            // 아이템 박스 회전 애니메이션
+            itemBoxes.forEach(ib => {
+                ib.mesh.rotation.y += dt * 2.2;
+                if (ib.cooldown > 0) {
+                    ib.cooldown -= dt;
+                    ib.mesh.visible = ib.cooldown <= 0;
+                }
+            });
+
+            // 설치 함정 수명
+            for (let i = hazards.length - 1; i >= 0; i--) {
+                hazards[i].ttl -= dt;
+                if (hazards[i].ttl <= 0) {
+                    scene.remove(hazards[i].sprite);
+                    hazards.splice(i, 1);
+                }
+            }
+
+            if (raceState.started && !raceState.finished) {
+                karts.forEach(k => {
+                    // 멀티플레이 타인 플레이어(및 참가자 화면의 AI) 위치 보간
+                    if (gameMode === 'multi' && !k.isMe && (!k.isBot || !multiState.isHost)) {
+                        const remote = multiState.playersMap[k.id];
+                        if (remote) {
+                            k.pos.x += (remote.posX - k.pos.x) * 0.3;
+                            k.pos.z += (remote.posZ - k.pos.z) * 0.3;
+                            k.heading = remote.heading || k.heading;
+                            k.lap = remote.lap || k.lap;
+                            k.totalProgress = remote.progress || k.totalProgress;
+                            if (remote.finished && !k.finished) {
+                                k.finished = true;
+                                k.finishTime = remote.finishTime || (now - raceState.startTime);
+                                if (!raceState.firstFinishTime) {
+                                    raceState.firstFinishTime = now;
+                                    document.getElementById('finishGraceBanner').classList.remove('hidden');
+                                }
+                            }
+                        }
+                        k.mesh.position.set(k.pos.x, 0, k.pos.z);
+                        k.mesh.rotation.y = k.heading;
+                        return;
+                    }
+
+                    // 타이머 감소
+                    if (k.boostTimer > 0) k.boostTimer -= dt;
+                    if (k.slowTimer > 0) k.slowTimer -= dt;
+                    if (k.ufoTimer > 0) k.ufoTimer -= dt;
+                    if (k.spinTimer > 0) k.spinTimer -= dt;
+
+                    k.ufoMesh.visible = k.ufoTimer > 0;
+                    if (k.ufoTimer > 0) k.ufoMesh.rotation.y += dt * 5;
+
+                    // 부스터 불꽃 이펙트 애니메이션
+                    if (k.flameMesh) {
+                        k.flameMesh.visible = k.boostTimer > 0;
+                        if (k.boostTimer > 0) {
+                            const flicker = 0.85 + Math.random() * 0.45;
+                            k.flameMesh.scale.set(0.9 + Math.random() * 0.25, 0.9 + Math.random() * 0.25, flicker);
+                        }
+                    }
+
+                    let targetMax = k.maxSpeed;
+                    if (k.boostTimer > 0) targetMax *= 1.48;
+                    if (k.slowTimer > 0) targetMax *= 0.55;
+                    if (k.ufoTimer > 0) targetMax *= 0.52;
+                    if (k.spinTimer > 0) targetMax *= 0.2;
+
+                    if (k.isMe && !k.finished) {
+                        // 터치 패드 활성 상태(모바일·태블릿)에서는 자동 가속 적용
+                        const padEl = document.getElementById('mobileTouchControls');
+                        const isTouchMode = padEl && !padEl.classList.contains('hidden') && window.getComputedStyle(padEl).display !== 'none';
+                        const brake = keys['ArrowDown'] || keys['KeyS'];
+                        const accel = keys['ArrowUp'] || keys['KeyW'] || (isTouchMode && !brake);
+                        const left = keys['ArrowLeft'] || keys['KeyA'];
+                        const right = keys['ArrowRight'] || keys['KeyD'];
+
+                        if (accel) k.speed += 36 * dt;
+                        else if (brake) k.speed -= 44 * dt;
+                        else k.speed *= Math.pow(0.45, dt);
+
+                        k.speed = Math.max(-16, Math.min(targetMax, k.speed));
+
+                        const steerFactor = Math.min(1, Math.abs(k.speed) / 14) * (k.speed >= 0 ? 1 : -1);
+                        if (left) k.heading += 2.35 * dt * steerFactor;
+                        if (right) k.heading -= 2.35 * dt * steerFactor;
+                    } else {
+                        // AI 주행 또는 완주 후 자동 주행
+                        const lookT = (k.lastT + 0.035) % 1;
+                        const targetPt = trackCurve.getPointAt(lookT);
+                        const tan = trackCurve.getTangentAt(lookT).normalize();
+                        const rightVec = new THREE.Vector3(-tan.z, 0, tan.x);
+                        const desiredPt = targetPt.clone().addScaledVector(rightVec, k.aiLaneOffset);
+
+                        const desiredHeading = Math.atan2(desiredPt.x - k.pos.x, desiredPt.z - k.pos.z);
+                        let diff = desiredHeading - k.heading;
+                        while (diff > Math.PI) diff -= Math.PI * 2;
+                        while (diff < -Math.PI) diff += Math.PI * 2;
+                        k.heading += Math.max(-2.6 * dt, Math.min(2.6 * dt, diff));
+
+                        k.speed += 34 * dt;
+                        k.speed = Math.min(targetMax, k.speed);
+
+                        // AI 아이템 자동 사용
+                        if (k.heldItem && !k.finished && Math.random() < dt * 0.65) {
+                            triggerKartItem(k, k.heldItem);
+                            k.heldItem = null;
+                        }
+                    }
+
+                    // 스핀 연출
+                    if (k.spinTimer > 0) {
+                        k.mesh.rotation.y += dt * 14;
+                    } else {
+                        k.mesh.rotation.y = k.heading;
+                    }
+
+                    // 위치 이동
+                    k.pos.x += Math.sin(k.heading) * k.speed * dt;
+                    k.pos.z += Math.cos(k.heading) * k.speed * dt;
+
+                    // 트랙 이탈 방지 (펜스 안쪽 유지)
+                    const trackInfo = findNearestTrackT(k.pos);
+                    if (trackInfo.dist > 12.2) {
+                        const centerPt = trackCurve.getPointAt(trackInfo.t);
+                        const pull = centerPt.clone().sub(k.pos).normalize();
+                        k.pos.addScaledVector(pull, trackInfo.dist - 12.2);
+                        k.speed *= 0.94;
+                    }
+
+                    // 바퀴 수 & 진행도 계산 (출발선 정확 통과 체크)
+                    const prevT = k.lastT;
+                    const currT = trackInfo.t;
+                    if (prevT > 0.85 && currT < 0.15) {
+                        if (!k.startedLap) {
+                            k.startedLap = true;
+                        } else {
+                            k.lap++;
+                            if (k.lap > raceState.maxLaps && !k.finished) {
+                                k.finished = true;
+                                k.finishTime = now - raceState.startTime;
+                                if (!raceState.firstFinishTime) {
+                                    raceState.firstFinishTime = now;
+                                    document.getElementById('finishGraceBanner').classList.remove('hidden');
+                                }
+                                if (k.isMe) {
+                                    sound.playFinish();
+                                    showSingleToast('🏁 결승선 통과! 다른 친구들의 경주를 지켜봅니다.');
+                                }
+                            } else if (k.isMe && !k.finished) {
+                                sound.playCountdown(false);
+                                showSingleToast(`🔥 LAP ${k.lap} / ${raceState.maxLaps}!`);
+                            }
+                        }
+                    } else if (prevT < 0.15 && currT > 0.85) {
+                        if (k.startedLap && k.lap > 1) {
+                            k.lap--;
+                        } else {
+                            k.startedLap = false;
+                        }
+                    }
+                    k.lastT = currT;
+                    const effectiveLap = k.startedLap ? k.lap : 0;
+                    k.totalProgress = effectiveLap + currT;
+
+                    // 실생활 장애물 충돌 체크
+                    for (const obs of obstacles) {
+                        if (k.pos.distanceTo(obs.pos) < obs.radius + 1.1) {
+                            if (k.slowTimer <= 0) {
+                                k.slowTimer = 1.4;
+                                k.speed *= 0.35;
+                                if (k.isMe) {
+                                    sound.playHit();
+                                    showSingleToast(`💥 ${obs.emoji} 장애물에 부딪혀 속도가 줄어듭니다!`);
+                                }
+                            }
+                            const pushOut = k.pos.clone().sub(obs.pos).normalize();
+                            k.pos.addScaledVector(pushOut, 0.8);
+                        }
+                    }
+
+                    // 설치 함정(바나나/물웅덩이) 충돌 체크
+                    for (let hIdx = hazards.length - 1; hIdx >= 0; hIdx--) {
+                        const hz = hazards[hIdx];
+                        if (hz.ownerId !== k.id && k.pos.distanceTo(hz.pos) < 2.2) {
+                            k.spinTimer = 1.5;
+                            k.speed *= 0.25;
+                            if (k.isMe) {
+                                sound.playHit();
+                                showSingleToast(hz.type === 'banana' ? '🍌 바나나를 밟아 미끄러졌습니다!' : '💧 물웅덩이에 빠졌습니다!');
+                            }
+                            scene.remove(hz.sprite);
+                            hazards.splice(hIdx, 1);
+                        }
+                    }
+
+                    // 아이템 박스 획득 체크 (이미 보유 시 최신 아이템으로 교체)
+                    for (const ib of itemBoxes) {
+                        if (ib.cooldown <= 0 && k.pos.distanceTo(ib.pos) < 2.6) {
+                            ib.cooldown = 3.5;
+                            ib.mesh.visible = false;
+                            const picked = ITEMS_INFO[Math.floor(Math.random() * ITEMS_INFO.length)];
+                            const hadItem = Boolean(k.heldItem);
+                            k.heldItem = picked;
+                            if (k.isMe) {
+                                sound.playItemBox();
+                                updateHeldItemUI(picked);
+                                showSingleToast(hadItem
+                                    ? `🔄 아이템 교체: ${picked.icon} ${picked.name}!`
+                                    : `🎁 아이템 획득: ${picked.icon} ${picked.name}!`
+                                );
+                            }
+                        }
+                    }
+
+                    k.mesh.position.set(k.pos.x, 0, k.pos.z);
+                });
+
+                // 카트 간 충돌 물리 (출발 후 처음 2초 동안은 겹쳐도 감속 없는 고스트 출발)
+                const elapsedSec = (now - raceState.startTime) / 1000;
+                if (elapsedSec > 2.0) {
+                    const minKartDist = 2.4;
+                    for (let i = 0; i < karts.length; i++) {
+                        for (let j = i + 1; j < karts.length; j++) {
+                            const a = karts[i];
+                            const b = karts[j];
+                            const dx = b.pos.x - a.pos.x;
+                            const dz = b.pos.z - a.pos.z;
+                            const dist = Math.hypot(dx, dz);
+                            if (dist > 0.001 && dist < minKartDist) {
+                                const overlap = (minKartDist - dist) * 0.5;
+                                const nx = dx / dist;
+                                const nz = dz / dist;
+                                a.pos.x -= nx * overlap;
+                                a.pos.z -= nz * overlap;
+                                b.pos.x += nx * overlap;
+                                b.pos.z += nz * overlap;
+                                a.mesh.position.set(a.pos.x, 0, a.pos.z);
+                                b.mesh.position.set(b.pos.x, 0, b.pos.z);
+                            }
+                        }
+                    }
+                }
+
+                // 1등 완주 후 10초 유예 카운트다운 및 종료 체크
+                const allFinished = karts.every(k => k.finished);
+                if (raceState.firstFinishTime) {
+                    const remain = Math.max(0, 10 - (now - raceState.firstFinishTime) / 1000);
+                    const timerEl = document.getElementById('finishGraceTimerText');
+                    if (timerEl) timerEl.textContent = remain.toFixed(1) + '초';
+                    if (remain <= 0 || allFinished) {
+                        finishGrandPrix();
+                    }
+                } else if (allFinished) {
+                    finishGrandPrix();
+                }
+            }
+
+            // 3인칭 하이 앵글 추적 카메라
+            const me = karts.find(k => k.isMe) || karts[0];
+            if (me && camera) {
+                const camDist = 11.5;
+                const camHeight = 8.2;
+                const targetCamX = me.pos.x - Math.sin(me.heading) * camDist;
+                const targetCamZ = me.pos.z - Math.cos(me.heading) * camDist;
+                camera.position.x += (targetCamX - camera.position.x) * 0.14;
+                camera.position.y += (camHeight - camera.position.y) * 0.14;
+                camera.position.z += (targetCamZ - camera.position.z) * 0.14;
+
+                const lookAheadX = me.pos.x + Math.sin(me.heading) * 6;
+                const lookAheadZ = me.pos.z + Math.cos(me.heading) * 6;
+                camera.lookAt(lookAheadX, 1.2, lookAheadZ);
+            }
+
+            updateHUDAndMinimap();
+            renderer.render(scene, camera);
+        }
+
+        function updateHUDAndMinimap() {
+            if (!karts.length) return;
+            const sorted = [...karts].sort((a, b) => {
+                if (a.finished && b.finished) return (a.finishTime || 0) - (b.finishTime || 0);
+                if (a.finished) return -1;
+                if (b.finished) return 1;
+                return b.totalProgress - a.totalProgress;
+            });
+
+            const meIdx = sorted.findIndex(k => k.isMe);
+            const me = sorted[meIdx] || karts[0];
+            if (me) {
+                document.getElementById('hudRank').textContent = meIdx + 1;
+                document.getElementById('hudLap').textContent = Math.min(me.lap, raceState.maxLaps);
+                document.getElementById('hudSpeed').textContent = Math.max(0, Math.round(me.speed * 2.8));
+            }
+
+            const lbEl = document.getElementById('liveLeaderboard');
+            if (lbEl) {
+                lbEl.innerHTML = sorted.slice(0, 5).map((k, idx) => `
+                    <div class="flex justify-between items-center ${k.isMe ? 'text-yellow-300 font-bold' : 'text-slate-200'}">
+                        <span class="truncate">${idx + 1}위 ${k.name}</span>
+                        <span>${k.finished ? '🏁' : `${Math.min(k.lap, raceState.maxLaps)}L`}</span>
+                    </div>
+                `).join('');
+            }
+
+            const mini = document.getElementById('minimapCanvas');
+            if (mini && trackCurve) {
+                const ctx = mini.getContext('2d');
+                ctx.clearRect(0, 0, mini.width, mini.height);
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(0, 0, mini.width, mini.height);
+
+                const scale = 0.25;
+                const cx = mini.width / 2;
+                const cy = mini.height / 2;
+
+                ctx.strokeStyle = '#64748b';
+                ctx.lineWidth = 5;
+                ctx.beginPath();
+                for (let i = 0; i <= 60; i++) {
+                    const pt = trackCurve.getPointAt(i / 60);
+                    const mx = cx + pt.x * scale;
+                    const my = cy + pt.z * scale;
+                    if (i === 0) ctx.moveTo(mx, my);
+                    else ctx.lineTo(mx, my);
+                }
+                ctx.closePath();
+                ctx.stroke();
+
+                karts.forEach(k => {
+                    ctx.fillStyle = k.isMe ? '#facc15' : '#38bdf8';
+                    ctx.beginPath();
+                    ctx.arc(cx + k.pos.x * scale, cy + k.pos.z * scale, k.isMe ? 4.2 : 2.6, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+            }
+        }
+
+        function finishGrandPrix() {
+            if (raceState.finished) return;
+            raceState.finished = true;
+            sound.stopBGM();
+            sound.playFinish();
+
+            const sorted = [...karts].sort((a, b) => {
+                if (a.finished && b.finished) return (a.finishTime || 0) - (b.finishTime || 0);
+                if (a.finished) return -1;
+                if (b.finished) return 1;
+                return b.totalProgress - a.totalProgress;
+            });
+
+            const podiumOrder = [1, 0, 2];
+            const heights = ['h-24 bg-slate-200', 'h-32 bg-yellow-300', 'h-20 bg-amber-200'];
+            const medals = ['🥈 2위', '🥇 1위', '🥉 3위'];
+
+            const podiumArea = document.getElementById('podiumArea');
+            if (podiumArea) {
+                podiumArea.innerHTML = podiumOrder.map((rankIdx, colIdx) => {
+                    const k = sorted[rankIdx];
+                    if (!k) return '<div></div>';
+                    return `
+                        <div class="flex flex-col items-center">
+                            <div class="font-game text-xs sm:text-sm text-slate-800 truncate max-w-full mb-1">${k.name}</div>
+                            <div class="w-full ${heights[colIdx]} rounded-t-2xl border-2 border-slate-400 flex flex-col items-center justify-center shadow">
+                                <span class="font-game text-base sm:text-lg">${medals[colIdx]}</span>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            const fullList = document.getElementById('fullRankingList');
+            if (fullList) {
+                fullList.innerHTML = sorted.map((k, idx) => {
+                    const timeStr = k.finished && k.finishTime ? `${(k.finishTime / 1000).toFixed(2)}초` : '주행 중 종료';
+                    return `
+                        <div class="flex justify-between items-center px-3 py-2 rounded-xl border ${k.isMe ? 'bg-yellow-50 border-yellow-400 font-bold' : 'bg-slate-50 border-slate-200'} text-xs sm:text-sm">
+                            <span><b class="text-indigo-700 mr-2">${idx + 1}위</b> ${k.name}</span>
+                            <span class="text-slate-500">${timeStr}</span>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            document.getElementById('resultModal').classList.remove('hidden');
+        }
+
+        window.restartSameRace = function() {
+            document.getElementById('resultModal').classList.add('hidden');
+            handleStartButtonClick();
+        };
+
+        window.quitToLobby = function() {
+            raceState.running = false;
+            raceState.started = false;
+            sound.stopBGM();
+            if (multiState.syncInterval) {
+                clearInterval(multiState.syncInterval);
+                multiState.syncInterval = null;
+            }
+            document.getElementById('resultModal').classList.add('hidden');
+            document.getElementById('gameScreen').classList.add('hidden');
+            document.getElementById('lobbyScreen').classList.remove('hidden');
+        };
+
+        function resizeGameViewport() {
+            const container = document.getElementById('threeContainer');
+            if (!container || !renderer || !camera) return;
+            const w = window.innerWidth || container.clientWidth;
+            const h = (window.visualViewport ? window.visualViewport.height : window.innerHeight) || container.clientHeight;
+            const aspect = w / Math.max(1, h);
+            camera.aspect = aspect;
+            // 모바일 세로/가로 비율에 맞춰 트랙과 카트가 자연스럽게 보이도록 FOV 자동 조정
+            camera.fov = aspect < 0.75 ? 82 : (aspect < 1 ? 74 : 60);
+            camera.updateProjectionMatrix();
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            renderer.setSize(w, h, false);
+        }
+
+        window.addEventListener('resize', resizeGameViewport);
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', resizeGameViewport);
+        }
+        window.addEventListener('orientationchange', () => setTimeout(resizeGameViewport, 180));
+        window.addEventListener('keydown', (e) => {
+            keys[e.code] = true;
+            if (e.code === 'KeyZ' || e.code === 'Space') {
+                usePlayerItem();
+            }
+        });
+        window.addEventListener('keyup', (e) => {
+            keys[e.code] = false;
+        });
+
+        function bindHoldButton(btn, keyCode) {
+            if (!btn) return;
+            const press = (e) => { e.preventDefault(); keys[keyCode] = true; };
+            const release = (e) => { e.preventDefault(); keys[keyCode] = false; };
+            btn.addEventListener('touchstart', press, { passive: false });
+            btn.addEventListener('touchend', release, { passive: false });
+            btn.addEventListener('touchcancel', release, { passive: false });
+            btn.addEventListener('mousedown', press);
+            btn.addEventListener('mouseup', release);
+            btn.addEventListener('mouseleave', release);
+        }
+
+        const countRange = document.getElementById('studentCountRange');
+        if (countRange) {
+            countRange.addEventListener('input', (e) => setStudentCount(e.target.value));
+        }
+
+        bindHoldButton(document.getElementById('btnTouchBrake'), 'ArrowDown');
+        bindHoldButton(document.getElementById('btnTouchLeft'), 'ArrowLeft');
+        bindHoldButton(document.getElementById('btnTouchRight'), 'ArrowRight');
+
+        window.toggleTouchPad = function() {
+            const pad = document.getElementById('mobileTouchControls');
+            if (!pad) return;
+            if (pad.classList.contains('hidden')) {
+                pad.classList.remove('hidden', 'lg:hidden');
+            } else {
+                pad.classList.add('hidden');
+            }
+        };
+
+        // 태블릿·모바일 터치 기기 자동 감지 시 큰 화면 태블릿에서도 패드 표시
+        if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
+            const pad = document.getElementById('mobileTouchControls');
+            if (pad) pad.classList.remove('lg:hidden');
+        }
+
+        // URL에 ?room=XXXXXX 파라미터가 있으면 자동으로 멀티플레이 탭과 방 코드 채우기
+        const initialRoomParam = new URLSearchParams(window.location.search).get('room');
+        if (initialRoomParam) {
+            switchMode('multi');
+            const codeInput = document.getElementById('joinCodeInput');
+            if (codeInput) codeInput.value = initialRoomParam.toUpperCase().slice(0, 6);
+            setMultiStatus(`🎯 초대 링크로 접속했습니다! 이름을 확인하고 [입장] 버튼을 눌러주세요.`);
+        }
+
+        renderStudentInputs();
+    </script>
+</body>
+</html>
